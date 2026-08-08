@@ -1,0 +1,5 @@
+package entity;
+
+public enum Genre {
+    GENERAL, FICTION, NON_FICTION, SCIENCE, TECHNOLOGY, HISTORY, BIOGRAPHY, FANTASY, MYSTERY
+}
