@@ -17,6 +17,7 @@ public class AuthorBasedRecommendationStrategy implements RecommendationStrategy
 
         Map<String, Long> authorScores = patron.getBorrowingHistory().stream()
                 .collect(Collectors.groupingBy(Book::getAuthor, Collectors.counting()));
+        
         Set<String> borrowedIsbns = patron.getBorrowingHistory().stream()
                 .map(Book::getIsbn)
                 .collect(Collectors.toSet());

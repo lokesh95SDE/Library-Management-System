@@ -21,6 +21,12 @@ public class Reservation {
     public String getBranchId() { return branchId; }
     public Instant getCreatedAt() { return createdAt; }
 
+    @Override
+    public String toString() {
+        return "Reservation{patronId=%d, isbn='%s', branchId='%s'}"
+                .formatted(patronId, isbn, branchId);
+    }
+
     private static String requireText(String value, String fieldName) {
         if (value == null || value.isBlank()) throw new IllegalArgumentException(fieldName + " must not be blank.");
         return value.trim();

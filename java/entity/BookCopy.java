@@ -10,7 +10,7 @@ public class BookCopy {
     private boolean available = true;
 
     public BookCopy(String copyId, Book book, String branchId) {
-        this.copyId = requireText(copy Id, "Copy ID");
+        this.copyId = requireText(copyId, "Copy ID");
         this.book = Objects.requireNonNull(book, "Book must not be null");
         this.branchId = requireText(branchId, "Branch ID");
     }

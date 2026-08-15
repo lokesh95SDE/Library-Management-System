@@ -1,51 +1,130 @@
-# Library Management System Design
+# Design Documentation
 
-## Scope
+## 1. Scope and assumptions
 
-This is an in-memory Java application. It intentionally has no database, web API, or framework dependency.
+This project is an in-memory Java implementation of a Library Management System. It focuses on Java, object-oriented design, collections, SOLID principles, and design patterns. Persistence, databases, external APIs, authentication, and concurrent users are intentionally outside the scope.
 
-## Domain model
+Assumptions:
 
-- `Book` is catalog information for a title/edition and is identified by ISBN.
-- `BookCopy` is a single physical copy. Its `copyId` is unique, it is either available or borrowed, and it belongs to one branch.
-- `LibraryBranch` owns the collection of physical copies held at that branch.
-- `Patron` owns its contact details, current borrowed copy IDs, and borrowing history.
-- `Reservation` records a FIFO request for an ISBN at a specific branch.
-- `LibraryService` coordinates operations across these entities.
+- An ISBN identifies a catalogued title/edition.
+- A `copyId` identifies one physical book copy and is unique across all branches.
+- A copy can be checked out by only one patron at a time.
+- Reservations are branch-specific and are served in first-in, first-out order.
 
-Separating `Book` from `BookCopy` is necessary because different physical copies may have the same ISBN and be located at different branches.
+## 2. Architecture and responsibilities
 
-## Collections
+```text
+Main
+  └── LibraryService
+        ├── catalog: Book
+        ├── patrons: Patron
+        ├── branches: LibraryBranch → BookCopy
+        ├── reservations: Reservation queue
+        ├── availability observers
+        └── recommendation strategy
+```
 
-- `Map<String, Book>`: fast ISBN lookup.
-- `Map<String, BookCopy>`: fast physical-copy lookup.
-- `Map<String, LibraryBranch>`: fast branch lookup.
-- `Map<Integer, Patron>`: fast patron lookup.
-- `Map<String, Queue<Reservation>>`: FIFO reservations for a branch/ISBN combination.
-- `LinkedHashSet<String>`: prevents duplicate borrowed-copy IDs while keeping predictable order.
+| Class / interface | Responsibility |
+|---|---|
+| `Book` | Catalog metadata: ISBN, title, author, year, and genre. |
+| `BookCopy` | Physical copy identity, availability state, and current branch. |
+| `Patron` | Contact data, borrowed-copy IDs, and borrowing history. |
+| `LibraryBranch` | Inventory of physical copies held by one branch. |
+| `Reservation` | One patron's request for an ISBN at a branch. |
+| `LibraryService` | Coordinates all application use cases and validates cross-entity rules. |
+| `AvailabilityObserver` | Contract for receiving availability notifications. |
+| `RecommendationStrategy` | Contract for ranking recommended books. |
 
-## Lending and transfer rules
+### Why `Book` and `BookCopy` are separate
 
-Checkout changes the selected `BookCopy` from available to borrowed and records its ID on the patron. Return reverses that state. A borrowed copy cannot be transferred or removed.
+One title can have several physical copies at several branches. Storing availability and branch information directly on `Book` would incorrectly allow only one copy per ISBN. `BookCopy` solves this by holding copy-specific state while referencing shared `Book` metadata.
 
-A transfer removes an available copy from the source branch, changes its branch ID, then adds it to the destination branch. The global copy map remains unchanged because it refers to the same physical copy object.
+## 3. Data structures and algorithms
 
-## Design patterns
+| Data structure | Purpose | Reason |
+|---|---|---|
+| `Map<String, Book>` | ISBN-to-book catalog | Average constant-time ISBN lookup. |
+| `Map<String, BookCopy>` | Copy-ID inventory | Average constant-time lookup for return and transfer. |
+| `Map<Integer, Patron>` | Patron-ID lookup | Average constant-time patron lookup. |
+| `Map<String, LibraryBranch>` | Branch lookup | Average constant-time branch lookup. |
+| `Map<String, Queue<Reservation>>` | Reservations per branch/title | Supports separate reservation queues. |
+| `ArrayDeque<Reservation>` | Reservation queue | Efficient FIFO `offer` and `poll`. |
+| Streams | Search and inventory filtering | Expressive filtering and list creation. |
 
-### Observer
+Recommendations count a patron's past genres or authors with a map, then sort available books by descending score. Already-borrowed titles are excluded.
 
-`AvailabilityObserver` represents a notification listener. On return, `LibraryService` removes the next reservation from the FIFO queue and calls each observer. `InMemoryNotificationObserver` is the current delivery implementation. It can later be replaced by email, SMS, or a UI notification without changing reservation logic.
+## 4. Main workflows
 
-### Strategy
+### Checkout
 
-`RecommendationStrategy` isolates the ranking algorithm. `GenreBasedRecommendationStrategy` is the default; `AuthorBasedRecommendationStrategy` is an alternative. `LibraryService.setRecommendationStrategy(...)` changes the behaviour without changing the service code.
+```text
+Find Patron → find available BookCopy → Patron.borrowBook(copy)
+                                      → BookCopy.markAsBorrowed()
+                                      → record copy ID and history
+```
 
-## SOLID decisions
+### Return and reservation notification
 
-- **Single Responsibility:** entities protect their own state; the service coordinates use cases; strategies rank recommendations; observers deliver notifications.
-- **Open/Closed:** new recommendation algorithms and notification channels can be added through interfaces.
-- **Dependency Inversion:** the service depends on `RecommendationStrategy` and `AvailabilityObserver` abstractions rather than concrete ranking/delivery logic.
+```text
+Find Patron and BookCopy → Patron.returnBook(copy) → BookCopy.markAsReturned()
+                                              ↓
+                                   remove next FIFO reservation
+                                              ↓
+                              notify all AvailabilityObserver instances
+```
 
-## Limitations
+### Branch transfer
 
-Reservations notify the first waiting patron when a copy returns; they do not temporarily lock the copy. A production system would add reservation expiry, a pickup window, authentication, persistence, and concurrency handling.
+```text
+Validate source, destination, and available copy
+  → remove copy from source inventory
+  → update copy branch ID
+  → add copy to destination inventory
+```
+
+Borrowed copies cannot be transferred or removed.
+
+## 5. OOP and SOLID principles
+
+### Encapsulation
+
+- Entity fields are private.
+- ISBN, copy ID, and patron ID are immutable identifiers.
+- `BookCopy` controls state changes through `markAsBorrowed`, `markAsReturned`, and `moveToBranch`.
+- Patron history and borrowed-copy IDs are exposed as unmodifiable collections.
+
+### SOLID
+
+- **Single Responsibility:** entities model state and rules; `LibraryService` coordinates use cases; observers notify; strategies rank books.
+- **Open/Closed:** new recommendation strategies and notification channels can be added without editing the existing service logic.
+- **Liskov Substitution:** each implementation of `RecommendationStrategy` can replace another without changing callers.
+- **Interface Segregation:** observer and recommendation interfaces each expose one focused operation.
+- **Dependency Inversion:** `LibraryService` depends on `AvailabilityObserver` and `RecommendationStrategy` abstractions, not on email/SMS or a specific recommendation algorithm.
+
+## 6. Design patterns
+
+### Observer: reservation notification
+
+`LibraryService` is the publisher. When a reserved copy is returned, it selects the first reservation and calls every `AvailabilityObserver`. `InMemoryNotificationObserver` stores the message for demonstration. An email or SMS observer can be added later without modifying reservation logic.
+
+### Strategy: recommendations
+
+`RecommendationStrategy` defines `recommend(...)`. `GenreBasedRecommendationStrategy` is the default; `AuthorBasedRecommendationStrategy` is selected at runtime with `setRecommendationStrategy(...)`. Both work with the same service method, `recommendBooks(...)`.
+
+## 7. Evaluation criteria traceability
+
+| Evaluation criterion | Design evidence |
+|---|---|
+| Required functionality | Catalog, patron, lending, search, availability, multi-branch transfer, reservation, and recommendation use cases are implemented by `LibraryService`. |
+| OOP / SOLID | Entities protect invariants; responsibilities are separated; interfaces support substitution and extension. |
+| Design patterns | Observer for notifications and Strategy for recommendation selection. |
+| Code quality | Packages separate concerns; methods use validation and descriptive names; maps and queues fit the operations. |
+| Documentation | README provides setup and usage; this document records the reasoning behind the design. |
+
+## 8. Limitations and future improvements
+
+- Reservations notify a patron but do not temporarily lock a copy for pickup.
+- There is no due date, fine calculation, or loan record containing checkout/return timestamps.
+- Data is lost when the program stops.
+- Concurrent checkouts/transfers need transactions or locking in a production system.
+- A production notification observer would use email, SMS, or push messaging.
